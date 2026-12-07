@@ -160,20 +160,20 @@ def get_error_message(agent_name, error):
         return f"{agent_name}: превышено время ожидания ответа модели."
 
     if isinstance(error, requests.exceptions.HTTPError):
-        return f"{agent_name}: ошибка HTTP при обращении к модели."
+        status_code = (
+            error.response.status_code
+            if error.response is not None
+            else "неизвестен"
+        )
+        return (
+            f"{agent_name}: ошибка HTTP {status_code} "
+            "при обращении к модели."
+        )
+
+    if isinstance(error, requests.exceptions.RequestException):
+        return f"{agent_name}: ошибка при отправке запроса к модели."
 
     return f"{agent_name}: ошибка обработки данных — {error}"
-
-
-def get_knowledge(question, answer="", max_results=4):
-    """Получает материалы базы знаний для работы агента."""
-
-    query = f"{question} {answer}".strip()
-
-    return search_knowledge(
-        query,
-        max_results=max_results
-    )
 
 
 def answer_agent(question, model):
