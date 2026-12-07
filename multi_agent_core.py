@@ -9,6 +9,11 @@ from agents import (
 def run_pipeline(question, model, use_judge=True):
     """Запускает последовательную работу четырёх ИИ-агентов."""
 
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("Вопрос не должен быть пустым.")
+
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Не выбрана языковая модель.")
     # Шаг 1. Ответчик формирует первоначальный ответ.
     answer_result = answer_agent(question, model)
 
