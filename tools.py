@@ -267,7 +267,8 @@ def score_document(query, content, filename, glossary_term=None):
             score += 10
 
     # Небольшой приоритет определениям из глоссария
-    if filename == "glossary.json":
+    # только при наличии совпадений с запросом
+    if filename == "glossary.json" and matched_words:
         score += 1
 
     # Учитываем долю найденных слов запроса

@@ -1,4 +1,4 @@
-from tools import lookup_glossary, read_notes
+from tools import lookup_glossary, read_notes, search_knowledge
 
 
 # Проверка 1. Поиск существующего термина
@@ -21,4 +21,12 @@ assert "Пищевое поведение" in result
 result = read_notes("несуществующая_тема")
 assert "не найдено" in result.lower()
 
-print("Все 5 тестов успешно пройдены!")
+# Проверка 6. Поиск информации в базе знаний
+result = search_knowledge("алекситимия")
+assert "алекситимия" in result.lower()
+
+# Проверка 7. Поиск информации, которой нет в базе
+result = search_knowledge("космический корабль")
+assert "не найдено" in result.lower()
+
+print("Все 7 тестов успешно пройдены!")
