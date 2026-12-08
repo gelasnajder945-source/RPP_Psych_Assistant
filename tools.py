@@ -9,11 +9,14 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 NOTES_DIR = DATA_DIR / "notes"
 GLOSSARY_PATH = DATA_DIR / "glossary.json"
+PROCESSED_DIR = DATA_DIR / "processed"
+
 
 # Ограничения поиска
 DEFAULT_RESULTS = 4
 MAX_RESULTS = 10
 MAX_CHUNK_LENGTH = 1200
+
 
 # Слова, не несущие самостоятельной поисковой нагрузки.
 # Отрицания намеренно не удаляются.
@@ -186,7 +189,8 @@ def split_long_text(text):
                     part = f"{part} {word}".strip()
 
                 else:
-                    chunks.append(part)
+                    if part:
+                        chunks.append(part)
                     part = word
 
             if part:
@@ -210,11 +214,86 @@ def split_long_text(text):
     return chunks
 
 
+
+def remove_repeated_headers(content):
+    """Удаляет титульные сведения и повторяющиеся колонтитулы статьи."""
+
+    if not isinstance(content, str):
+        return ""
+
+    # Удаляем блок с названием статьи и сведениями об авторах.
+    title_pattern = re.compile(
+        r"Эмоциональная\s+дисрегуляция\s+"
+        r"и\s+неудовлетворенность\s+телом\s+"
+        r"в\s+женской\s+популяции.*?"
+        r"(?=Введение\b)",
+        flags=re.IGNORECASE | re.DOTALL
+    )
+
+    content = title_pattern.sub("", content, count=1)
+
+    # Удаляем повторяющиеся колонтитулы.
+    header_pattern = re.compile(
+        r"Кирюхина\s+Н\.?\s*А\.?\s*,?\s*Польская\s+Н\.?\s*А\.?\s*"
+        r"Эмоциональная\s+дисрегуляция\s+и\s+неудовлетворенность\s+телом\s*"
+        r"в\s+женской\s+популяции\s*"
+        r"Клиническая\s+и\s+специальная\s+психология\s*"
+        r"2021\.?\s*Том\s+10\.?\s*№\s*3\.?\s*С\.?\s*126\s*[–—-]\s*147\.?",
+        flags=re.IGNORECASE
+    )
+
+    content = header_pattern.sub("", content)
+
+    # Удаляем отдельные строки с номерами страниц.
+    content = re.sub(r"(?m)^\s*\d{1,3}\s*$", "", content)
+
+    return content
+
+
+
+def remove_references_section(content):
+    """Удаляет библиографический список из текста статьи."""
+
+    if not isinstance(content, str):
+        return ""
+
+    # Особый случай: библиография статьи Агеенко.
+    # В исходном тексте она начинается сразу после заключения,
+    # без отдельного заголовка.
+    reference_marker = "1. Малкина-Пых И. Г."
+    reference_position = content.find(reference_marker)
+
+    if reference_position != -1:
+        content = content[:reference_position].rstrip()
+
+    headings = [
+        "список литературы",
+        "библиографический список",
+        "список использованных источников",
+        "references",
+        "литература",
+    ]
+
+    lines = content.splitlines()
+
+    # Удаляем библиографию, если она начинается с отдельного заголовка.
+    for index, line in enumerate(lines):
+        normalized_line = normalize_term(line)
+
+        if normalized_line in headings:
+            return "\n".join(lines[:index]).strip()
+
+    return content.strip()
+
+
 def split_into_chunks(content):
-    """Разделяет заметку на смысловые фрагменты."""
+    """Разделяет текст на смысловые фрагменты."""
 
     if not isinstance(content, str):
         return []
+
+    content = remove_repeated_headers(content)
+    content = remove_references_section(content)
 
     paragraphs = re.split(r"\n\s*\n", content.strip())
     chunks = []
@@ -240,21 +319,15 @@ def score_document(query, content, filename, glossary_term=None):
     query_set = set(query_words)
     content_set = set(content_words)
 
-    # Учитываем точные совпадения слов
     matched_words = query_set & content_set
     score = len(matched_words) * 3
 
-    # Повышаем оценку за совпадение поисковой фразы
     normalized_query = normalize_term(query)
     normalized_content = normalize_term(content)
 
-    if (
-        normalized_query
-        and normalized_query in normalized_content
-    ):
+    if normalized_query and normalized_query in normalized_content:
         score += 6
 
-    # Повышаем оценку за совпадение названия термина
     if glossary_term:
         normalized_glossary_term = normalize_term(glossary_term)
 
@@ -266,21 +339,42 @@ def score_document(query, content, filename, glossary_term=None):
         ):
             score += 10
 
-    # Небольшой приоритет определениям из глоссария
-    # только при наличии совпадений с запросом
     if filename == "glossary.json" and matched_words:
         score += 1
 
-    # Учитываем долю найденных слов запроса
     score += len(matched_words) / len(query_set)
+
+    # Снижаем приоритет фрагментов со служебными сведениями.
+    lower_content = content.lower()
+
+    metadata_markers = [
+        "для цитирования",
+        "для цитаты",
+        "список литературы",
+        "references",
+        "issn:",
+        "orcid:",
+        "e-mail:",
+        "cc by-nc",
+    ]
+
+    metadata_count = sum(
+        marker in lower_content
+        for marker in metadata_markers
+    )
+
+    if metadata_count >= 3:
+        score *= 0.5
+    elif metadata_count >= 1:
+        score *= 0.8
 
     return score
 
 
 def search_knowledge(query, max_results=4):
     """
-    Ищет релевантные фрагменты в заметках и глоссарии.
-    Возвращает найденную информацию с указанием источников.
+    Ищет релевантные фрагменты в научных статьях,
+    заметках и глоссарии.
     """
 
     if not isinstance(query, str) or not query.strip():
@@ -295,28 +389,48 @@ def search_knowledge(query, max_results=4):
 
     max_results = min(max_results, MAX_RESULTS)
 
-    if not NOTES_DIR.exists():
-        return "Папка с базой знаний не найдена."
+    if not NOTES_DIR.exists() and not PROCESSED_DIR.exists():
+        return "Папки с базой знаний не найдены."
 
     documents = []
 
+    # Загружаем обработанные научные статьи
+    if PROCESSED_DIR.exists():
+        for path in sorted(PROCESSED_DIR.glob("*.txt")):
+            try:
+                content = path.read_text(encoding="utf-8")
+
+                for index, chunk in enumerate(
+                    split_into_chunks(content), start=1
+                ):
+                    documents.append({
+                        "filename": path.name,
+                        "content": chunk,
+                        "chunk": index,
+                        "glossary_term": None
+                    })
+
+            except OSError:
+                continue
+
     # Загружаем заметки и разделяем их на фрагменты
-    for path in sorted(NOTES_DIR.glob("*.txt")):
-        try:
-            content = path.read_text(encoding="utf-8")
+    if NOTES_DIR.exists():
+        for path in sorted(NOTES_DIR.glob("*.txt")):
+            try:
+                content = path.read_text(encoding="utf-8")
 
-            for index, chunk in enumerate(
-                split_into_chunks(content), start=1
-            ):
-                documents.append({
-                    "filename": path.name,
-                    "content": chunk,
-                    "chunk": index,
-                    "glossary_term": None
-                })
+                for index, chunk in enumerate(
+                    split_into_chunks(content), start=1
+                ):
+                    documents.append({
+                        "filename": path.name,
+                        "content": chunk,
+                        "chunk": index,
+                        "glossary_term": None
+                    })
 
-        except OSError:
-            continue
+            except OSError:
+                continue
 
     # Загружаем определения из глоссария
     try:
@@ -433,8 +547,9 @@ TOOLS = [
         "function": {
             "name": "search_knowledge",
             "description": (
-                "Ищет релевантные фрагменты в заметках и глоссарии "
-                "для подготовки и проверки психологического ответа."
+                "Ищет релевантные фрагменты в научных статьях, "
+                "заметках и глоссарии для подготовки и проверки "
+                "психологического ответа."
             ),
             "parameters": {
                 "type": "object",
